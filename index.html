@@ -466,6 +466,8 @@
       </div>
       <div class="status" id="pkStatus"></div>
       <button class="fdrop" id="ttImpor" type="button" style="width:100%;font:inherit;font-size:14px;margin:0 0 6px">Seret file Excel TikTok ke sini, atau ketuk untuk memilih</button>
+      <div id="ttInfo" role="status" aria-live="polite" hidden style="border:1.5px solid var(--ink);border-radius:12px;background:#fff;padding:12px 14px;margin:0 0 8px;font-size:14px;line-height:1.5;white-space:pre-line"></div>
+      <div class="actions" id="ttTanya" hidden style="margin:0 0 10px"><button class="btn ghost" id="ttBatal" type="button">Batal</button><button class="btn" id="ttLanjut" type="button">Lanjutkan impor</button></div>
       <input type="file" id="ttFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <div class="hint" style="margin:0 0 14px">File Excel dari TikTok Seller Center (edit massal). Yang diambil: nama produk, harga, berat, dan gambar utama (dari link). Potongan memakai default, isi barang kamu isi sendiri.</div>
       <div class="actions" id="pkBulk" hidden style="margin:0 0 12px"><button class="btn ghost" id="pkBulkBtn" type="button" style="flex:1"></button></div>
@@ -1742,22 +1744,37 @@ async function ambilGambarLink(url) {
   const j = await panggil("paketGambarLink", { url });
   return olahGambarPaket(b64KeBlob(j.data, j.tipe));
 }
+// Pesan impor menetap di halaman, dan konfirmasinya pakai tombol sendiri (jendela konfirmasi browser bisa diblokir tanpa pemberitahuan)
+function ttPesan(t, galat) { const e = $("ttInfo"); e.hidden = !t; e.textContent = t || ""; e.style.borderColor = e.style.color = galat ? "var(--red)" : "var(--ink)"; }
+function ttKonfirmasi(t) {
+  ttPesan(t); $("ttTanya").hidden = false; $("ttTanya").scrollIntoView({ block: "nearest" });
+  return new Promise(res => {
+    const selesai = (v) => { $("ttTanya").hidden = true; res(v); };
+    $("ttLanjut").onclick = () => selesai(true); $("ttBatal").onclick = () => selesai(false);
+  });
+}
+// Filter dan pencarian dikosongkan supaya paket hasil impor tidak tersembunyi
+function tampilSemuaPaket() { pkPlat = "semua"; $("pkSearch").value = ""; $("pkSort").value = "baru"; renderPaketDb(); }
 async function imporTikTok(file) {
-  if (!CONN.url) { toast("Belum terhubung ke Apps Script."); return; }
+  if (!CONN.url) { ttPesan("Belum terhubung ke Apps Script.", true); return; }
   const btn = $("ttImpor"), teks = btn.textContent; btn.disabled = true; btn.textContent = "Membaca file…";
   let ok = 0, total = 0, gagalGambar = 0, sebabGambar = "";
+  ttPesan("Membaca “" + file.name + "”…");
   try {
     if (typeof MiniXlsx === "undefined") throw new Error("File xlsx.js belum ikut diupload.");
     const produk = uraiTikTok(await MiniXlsx.baca(await file.arrayBuffer()));
+    ttPesan(produk.length + " produk terbaca. Memeriksa database paket…");
     const ada = new Map(((await panggil("paketList")).pakets || []).map(p => [normNama(pkNama(p)), p]));
     const rencana = produk.map(x => ({ x, p: ada.get(normNama(x.nama)) })).filter(({ x, p }) =>
       !p || (p.plat === "tiktok" && ((x.harga && x.harga !== Number(p.data.harga)) || (x.berat && x.berat !== Number(p.data.berat)) || (x.gambar && !p.th))));
     const baru = rencana.filter(r => !r.p).length, ubah = rencana.length - baru, lewat = produk.length - rencana.length;
-    if (!rencana.length) { toast("Tidak ada yang perlu diimpor. Semua " + produk.length + " produk sudah ada.", 4500); return; }
-    if (!confirm(produk.length + " produk terbaca.\n\n" + baru + " paket baru (isi barang kosong)\n" + ubah + " paket lama dilengkapi/diperbarui (isi barang tetap)\n" + lewat + " dilewati\n\nLanjutkan?")) return;
+    if (!rencana.length) { tampilSemuaPaket(); ttPesan("Tidak ada yang perlu diimpor. Semua " + produk.length + " produk sudah ada di database."); return; }
+    btn.textContent = "Menunggu konfirmasi…";
+    if (!await ttKonfirmasi(produk.length + " produk terbaca.\n" + baru + " paket baru (isi barang kosong)\n" + ubah + " paket lama dilengkapi/diperbarui (isi barang tetap)\n" + lewat + " dilewati")) { ttPesan("Impor dibatalkan."); return; }
     total = rencana.length;
     for (const { x, p } of rencana) {
       btn.textContent = "Mengimpor " + (ok + 1) + "/" + total + "…";
+      ttPesan("Mengimpor " + (ok + 1) + " dari " + total + ": " + x.nama + "\nJangan tutup aplikasi.");
       const data = p ? { ...p.data, harga: x.harga || p.data.harga, berat: x.berat || p.data.berat }
         : { nama: x.nama, harga: x.harga, berat: x.berat, bll: DEF.pribadi.bll, ops: DEF.pribadi.ops, inv: DEF.pribadi.inv, tarif: salinCfg(CFGS.tiktok), items: [] };
       let gbr = null;
@@ -1765,27 +1782,31 @@ async function imporTikTok(file) {
         try { gbr = await ambilGambarLink(x.gambar); }
         catch (e) { gagalGambar++; sebabGambar = e.message; }
       }
-      await panggil("paketSimpan", { id: p ? p.id : newPkId(), nama: p ? pkNama(p) : x.nama, plat: "tiktok", data, thumb: gbr ? gbr.b64 : "" });
-      ok++;
+      const id = p ? p.id : newPkId(), nama = p ? pkNama(p) : x.nama;
+      const j = await panggil("paketSimpan", { id, nama, plat: "tiktok", data, thumb: gbr ? gbr.b64 : "" });
+      const rec = { id: j.id || id, nama, plat: "tiktok", ts: Number(j.ts) || Date.now(), data, th: gbr || (p && p.th) ? 1 : 0 };
+      PAKETDB = PAKETDB.filter(q => q.id !== rec.id); PAKETDB.push(rec); simpanLS("pj-paketdb", PAKETDB);
+      if (gbr) await IMGDB.put("pk:" + rec.id, { blob: gbr.blob, ts: rec.ts, nama: "pk:" + rec.id }).catch(() => {});
+      ok++; tampilSemuaPaket();
     }
-    toast("Impor selesai: " + baru + " paket baru, " + ubah + " diperbarui." + (gagalGambar ? " " + gagalGambar + " gambar gagal diambil: " + sebabGambar + " Impor ulang file yang sama untuk mencoba lagi." : ""), gagalGambar ? 10000 : 5000);
+    ttPesan("Impor selesai: " + baru + " paket baru, " + ubah + " diperbarui." + (gagalGambar ? "\n" + gagalGambar + " gambar gagal diambil: " + sebabGambar + "\nImpor ulang file yang sama untuk mencoba lagi." : ""));
   } catch (e) {
-    toast((total ? "Impor berhenti (" + ok + "/" + total + " tersimpan): " : "Gagal impor: ") + e.message, 6000);
+    ttPesan((total ? "Impor berhenti (" + ok + "/" + total + " tersimpan): " : "Gagal impor: ") + e.message, true);
   } finally {
     btn.disabled = false; btn.textContent = teks;
     if (ok) sinkron(false);
   }
 }
 $("ttImpor").addEventListener("click", () => $("ttFile").click());
-["dragenter", "dragover"].forEach(ev => $("ttImpor").addEventListener(ev, (e) => { e.preventDefault(); $("ttImpor").classList.add("over"); }));
-$("ttImpor").addEventListener("dragleave", (e) => { if (!$("ttImpor").contains(e.relatedTarget)) $("ttImpor").classList.remove("over"); });
-$("ttImpor").addEventListener("drop", (e) => {
+["dragenter", "dragover"].forEach(ev => $("pgPaket").addEventListener(ev, (e) => { e.preventDefault(); $("ttImpor").classList.add("over"); }));
+$("pgPaket").addEventListener("dragleave", (e) => { if (!$("pgPaket").contains(e.relatedTarget)) $("ttImpor").classList.remove("over"); });
+$("pgPaket").addEventListener("drop", (e) => {
   e.preventDefault(); $("ttImpor").classList.remove("over");
   if ($("ttImpor").disabled) return;   // impor sebelumnya masih berjalan
   const files = e.dataTransfer ? [...e.dataTransfer.files] : [];
   if (!files.length) return;
-  if (files.length > 1) { toast("Seret satu file saja"); return; }
-  if (!/\.xlsx$/i.test(files[0].name)) { toast("File harus berformat .xlsx"); return; }
+  if (files.length > 1) { ttPesan("Seret satu file saja.", true); return; }
+  if (!/\.xlsx$/i.test(files[0].name)) { ttPesan("File harus berformat .xlsx", true); return; }
   imporTikTok(files[0]);
 });
 $("ttFile").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) imporTikTok(f); });
