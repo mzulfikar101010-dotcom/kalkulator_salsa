@@ -303,10 +303,11 @@
   .swmini input:checked ~ .swt::after { transform: translateX(20px); }
   .swmini input:focus-visible ~ .swt { outline: 3px solid var(--ring); outline-offset: 2px; }
 
-  .install { display: none; margin: 0 0 14px; padding: 12px 40px 12px 14px; border-radius: 14px; background: var(--soft); font-size: 13.5px; line-height: 1.45; position: relative; }
+  .install { display: none; position: fixed; left: 12px; right: 12px; bottom: calc(var(--nav) + env(safe-area-inset-bottom, 0px) + 12px); z-index: 30; max-width: 576px; margin: 0 auto; padding: 14px 44px 14px 16px; border-radius: 18px; background: var(--surf); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 14px; line-height: 1.45; }
   .install.show { display: block; }
-  .install button.x { position: absolute; top: 6px; right: 6px; border: 0; background: none; width: 32px; height: 32px; font-size: 20px; color: var(--muted); cursor: pointer; }
-  .install .go { margin-top: 8px; font-weight: 600; padding: 8px 16px; border-radius: 999px; border: 0; background: var(--brand); color: #fff; display: none; cursor: pointer; }
+  body.kb .install { display: none; }
+  .install button.x { position: absolute; top: 8px; right: 8px; border: 0; background: none; width: 34px; height: 34px; font-size: 22px; color: var(--muted); cursor: pointer; }
+  .install .go { margin-top: 10px; font-weight: 600; font-size: 14px; height: 40px; padding: 0 20px; border-radius: 999px; border: 0; background: var(--brand); color: #fff; display: none; cursor: pointer; }
 
   .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translate(-50%, 20px); opacity: 0; background: #2b2f36; color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 14px; transition: .25s; pointer-events: none; max-width: 90%; text-align: center; z-index: 60; }
   body.kb .toast { bottom: 24px; }
@@ -344,6 +345,12 @@
   </defs>
 </svg>
 
+    <div class="install" id="install">
+  <button class="x" id="installClose" aria-label="Tutup">×</button>
+  <span id="installText"></span>
+  <button class="go" id="installBtn">Pasang aplikasi</button>
+</div>
+
 <!-- ===== Layar awal: pilih TikTok atau Shopee ===== -->
 <section class="pilih" id="pgPilih">
   <div class="pilih-in">
@@ -377,11 +384,6 @@
   </header>
 
   <main class="wrap">
-    <div class="install" id="install">
-      <button class="x" id="installClose" aria-label="Tutup">×</button>
-      <span id="installText"></span>
-      <button class="go" id="installBtn">Pasang aplikasi</button>
-    </div>
 
     <!-- Halaman hitung -->
     <section id="pgCalc">
@@ -2061,6 +2063,9 @@ $("installClose").addEventListener("click", () => {
   $("install").classList.remove("show");
   try { sessionStorage.setItem("hideInstall", "1"); } catch (e) {}
 });
+window.addEventListener("appinstalled", () => { deferredPrompt = null; $("install").classList.remove("show"); toast("Aplikasi terpasang"); });
+// Kalau browser tidak menawarkan tombol pasang (sudah terpasang, atau dibuka dari WhatsApp/Instagram), beri petunjuk manual
+setTimeout(() => { if (!deferredPrompt && !isIOS && !standalone && !$("install").classList.contains("show")) showInstall("Mau dipasang di layar utama? Buka dulu lewat Chrome, lalu ketuk menu ⋮ di pojok kanan atas dan pilih “Instal aplikasi” atau “Tambahkan ke layar utama”.", false); }, 5000);
 if (isIOS && !standalone) showInstall("Untuk memasang di iPhone: ketuk tombol Bagikan di Safari, lalu pilih “Tambah ke Layar Utama”.", false);
 
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
